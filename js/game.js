@@ -164,6 +164,12 @@
     world.style.transform = `translate(${W / 2}px, ${H / 2}px) scale(${cam.z}) translate(${-cam.x - W / 2}px, ${-cam.y - H / 2}px)`;
   }
   applyCam();
+  // 화면 밖 장면은 그리지 않음 — 모바일 GPU 메모리 절약(4096×2720 월드 전체를 그리면 탭이 튕김)
+  function showScenes(only) {
+    for (const k in SCENES)
+      SCENES[k].el.style.visibility = !only || k === only ? "" : "hidden";
+  }
+  showScenes("build");
   function setBackdrop(name) {
     const p = SCENES[name].bg();
     backdrop.style.backgroundImage = hasImg(p)
@@ -176,11 +182,16 @@
     state.busy = true;
     setBackdrop(name);
     SFX.whoosh();
+    // 이동하는 동안만 장면을 모두 보이고 레이어를 고정(will-change)
+    showScenes(null);
+    world.style.willChange = "transform";
     return new Promise((res) => {
       const d = dur(1.15);
       const tl = gsap.timeline({
         onUpdate: applyCam,
         onComplete: () => {
+          showScenes(name);
+          world.style.willChange = "auto";
           state.busy = false;
           res();
         },
@@ -2555,6 +2566,7 @@
   const FILTER_RAW = "saturate(0.55) brightness(1.28) contrast(0.82)";
   const FILTER_BURNT =
     "brightness(0.55) contrast(1.3) saturate(0.8) sepia(0.45)";
+  let tintCanvas = null;
   function drawImageFiltered(g, img, x, y, w, h, filter, tint) {
     if (canFilter) {
       g.filter = filter;
@@ -2563,10 +2575,12 @@
       return;
     }
     // Safari 등 filter 미지원: 색 덧칠로 근사
-    const c = document.createElement("canvas");
+    // 캔버스를 매번 새로 만들면 iOS 캔버스 메모리 한도를 넘어 탭이 튕기므로 하나를 재사용
+    const c = tintCanvas || (tintCanvas = document.createElement("canvas"));
     c.width = Math.max(1, Math.round(w));
     c.height = Math.max(1, Math.round(h));
     const o = c.getContext("2d");
+    o.globalCompositeOperation = "source-over";
     o.drawImage(img, 0, 0, c.width, c.height);
     o.globalCompositeOperation = "source-atop";
     o.fillStyle = tint;
