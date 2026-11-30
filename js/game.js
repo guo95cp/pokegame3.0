@@ -1,7 +1,7 @@
 /*
  * 영칼로리포케 주방 체험 — 메인 스크립트
- * 화면 구성: 포케 제조(0,0) · 웍 조리(2048,0) · 픽업대(0,1360) · 서빙 트레이(2048,1360)
- * 카메라가 무대 위를 이동하며 실제 주방 옆 공간으로 옮겨가는 듯한 전환을 만듭니다.
+ * 화면 구성: 포케 제조 · 웍 조리 · 픽업대 · 서빙 트레이
+ * 네 장면은 같은 자리에 겹쳐 두고, 짧은 페이드로 하나씩 전환합니다.
  */
 (() => {
   "use strict";
@@ -149,83 +149,51 @@
   const toStage = (e) => ({ x: (e.clientX - OX) / S, y: (e.clientY - OY) / S });
 
   /* ============================================================
-   *  카메라 — 옆 조리 공간으로 이동하는 듯한 전환
+   *  장면 전환 — 일반 페이지처럼 짧은 페이드
+   *  네 장면은 같은 자리(0,0)에 겹쳐 두고 현재 장면만 표시합니다.
+   *  (예전처럼 4096×2720 큰 판 위를 카메라로 이동하면 휴대폰이 메모리 부족으로 탭을 종료함)
    * ============================================================ */
   const SCENES = {
-    build: { el: $("#sceneBuild"), x: 0, y: 0, bg: () => C.images.bgKitchen },
-    cook: { el: $("#sceneCook"), x: W, y: 0, bg: () => C.images.bgStove },
-    side: { el: $("#sceneSide"), x: 0, y: H, bg: () => C.images.bgKitchen },
-    result: { el: $("#sceneResult"), x: W, y: H, bg: () => C.images.bgKitchen },
+    build: { el: $("#sceneBuild"), bg: () => C.images.bgKitchen },
+    cook: { el: $("#sceneCook"), bg: () => C.images.bgStove },
+    side: { el: $("#sceneSide"), bg: () => C.images.bgKitchen },
+    result: { el: $("#sceneResult"), bg: () => C.images.bgKitchen },
   };
-  for (const k in SCENES) place(SCENES[k].el, SCENES[k].x, SCENES[k].y);
-  const cam = { x: 0, y: 0, z: 1 };
-  /*
-   * 카메라는 4096×2720 월드 전체가 아니라 장면(2048×1360)마다 따로 변환을 줍니다.
-   * 큰 월드 하나를 움직이면 휴대폰이 그 전체를 GPU 레이어로 그리다 메모리 부족으로 탭이 튕깁니다.
-   * 화면에 걸치지 않는 장면은 visibility:hidden 으로 아예 그리지 않습니다.
-   */
-  function applyCam() {
-    const z = cam.z;
-    // 카메라 시야(월드 좌표)
-    const hw = W / (2 * z),
-      hh = H / (2 * z);
-    const cx = cam.x + W / 2,
-      cy = cam.y + H / 2;
-    for (const k in SCENES) {
-      const s = SCENES[k];
-      const on =
-        s.x < cx + hw - 1 &&
-        s.x + W > cx - hw + 1 &&
-        s.y < cy + hh - 1 &&
-        s.y + H > cy - hh + 1;
-      s.el.style.visibility = on ? "" : "hidden";
-      if (!on) continue;
-      const tx = W / 2 + z * (s.x - cam.x - W / 2) - s.x;
-      const ty = H / 2 + z * (s.y - cam.y - H / 2) - s.y;
-      s.el.style.transform =
-        z === 1
-          ? `translate(${tx}px, ${ty}px)`
-          : `translate(${tx}px, ${ty}px) scale(${z})`;
-    }
+  function showScene(name) {
+    // display:none 이면 브라우저가 그 장면을 그리지 않고 메모리도 돌려줄 수 있음
+    for (const k in SCENES)
+      SCENES[k].el.style.display = k === name ? "" : "none";
   }
-  applyCam();
+  showScene("build");
+  // 전환용 가림막(장면 위 · HUD 아래)
+  const fade = el("div", "", stage, {
+    "aria-hidden": "true",
+    style: {
+      position: "absolute",
+      inset: "0",
+      background: "#14140f",
+      opacity: "0",
+      pointerEvents: "none",
+      zIndex: "40",
+    },
+  });
   function setBackdrop(name) {
     const p = SCENES[name].bg();
     backdrop.style.backgroundImage = hasImg(p)
       ? `url("${encodeURI(p)}")`
       : "none";
   }
-  function moveCamera(name) {
-    const s = SCENES[name];
+  async function moveCamera(name) {
     state.scene = name;
     state.busy = true;
-    setBackdrop(name);
     SFX.whoosh();
-    return new Promise((res) => {
-      const d = dur(1.15);
-      const tl = gsap.timeline({
-        onUpdate: applyCam,
-        onComplete: () => {
-          cam.z = 1;
-          applyCam();
-          state.busy = false;
-          res();
-        },
-      });
-      tl.to(cam, { x: s.x, y: s.y, duration: d, ease: "power3.inOut" }, 0);
-      // 줌아웃은 화면에 더 많은 장면을 한꺼번에 그리게 하므로 휴대폰(터치)에서는 생략
-      if (!RM && finePointer)
-        tl.to(
-          cam,
-          {
-            keyframes: [
-              { z: 0.84, duration: d * 0.45, ease: "power2.out" },
-              { z: 1, duration: d * 0.55, ease: "power2.inOut" },
-            ],
-          },
-          0,
-        );
-    });
+    fade.style.pointerEvents = "auto"; // 전환 중 입력 막기
+    await gsap.to(fade, { opacity: 1, duration: dur(0.16), ease: "power1.in" });
+    showScene(name);
+    setBackdrop(name);
+    await gsap.to(fade, { opacity: 0, duration: dur(0.2), ease: "power1.out" });
+    fade.style.pointerEvents = "none";
+    state.busy = false;
   }
 
   /* ============================================================
