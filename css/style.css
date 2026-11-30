@@ -298,19 +298,16 @@ body.portrait-mobile #rotateHint { display: block; }
 .gauge-lamp.on { background: #6fd04a; box-shadow: 0 0 16px #6fd04a; }
 
 .wok-glow { position: absolute; border-radius: 50%; background: radial-gradient(circle, rgba(255, 140, 40, 0.55), rgba(255, 90, 20, 0.2) 45%, transparent 70%); mix-blend-mode: screen; pointer-events: none; }
-.wok-rig { position: absolute; left: 0; top: 0; width: 0; height: 0; }
+.wok-rig { position: absolute; left: 0; top: 0; width: 0; height: 0; will-change: transform; }
 .wok-rig img { position: absolute; }
 .wok-body-img { filter: drop-shadow(0 30px 24px rgba(0, 0, 0, 0.55)); }
-.wok-handle-img { filter: drop-shadow(0 18px 14px rgba(0, 0, 0, 0.5)); }
+.wok-handle-img { filter: drop-shadow(0 18px 14px rgba(0, 0, 0, 0.5)); will-change: transform; }
 .wok-grab { position: absolute; border-radius: 60px; touch-action: none; cursor: grab; }
 .wok-grab:active { cursor: grabbing; }
-.wok-food { position: absolute; left: 0; top: 0; width: 0; height: 0; pointer-events: none; }
+.wok-food { position: absolute; left: 0; top: 0; width: 0; height: 0; pointer-events: none; will-change: transform; }
 .meat-piece { position: absolute; left: 0; top: 0; will-change: transform; }
-.meat-piece .shadow { position: absolute; inset: 14% 8% 0 8%; border-radius: 50%; background: rgba(0, 0, 0, 0.35); filter: blur(8px); }
-.meat-piece .chunk { position: absolute; inset: 0; overflow: hidden; border-radius: 46% 54% 42% 58% / 52% 44% 56% 48%; }
-.meat-piece .chunk img { position: absolute; }
-.meat-piece .meat-chunk { position: absolute; inset: 0; }
-.meat-piece .meat-chunk canvas { position: absolute; left: 0; top: 0; }
+.meat-shadows { position: absolute; left: 0; top: 0; width: 0; height: 0; }
+.meat-shadow { position: absolute; left: 0; top: 0; border-radius: 50%; background: radial-gradient(closest-side, rgba(0, 0, 0, 0.38), rgba(0, 0, 0, 0.22) 55%, rgba(0, 0, 0, 0)); will-change: transform, opacity; }
 #cookFx { position: absolute; inset: 0; pointer-events: none; }
 
 /* ---------- 픽업대(사이드 메뉴) ---------- */
@@ -405,4 +402,6 @@ body.portrait-mobile #rotateHint { display: block; }
   #backdrop { filter: blur(12px) brightness(0.42) saturate(0.9); inset: -24px; transform: none; transition: none; }
   .bin img { filter: none; }
   .bin.maxed img { filter: grayscale(0.7) brightness(0.7); }
+  /* 웍 열기: 화면 합성(blend)은 매 프레임 장면 전체를 다시 섞어 무거움 */
+  .wok-glow { mix-blend-mode: normal; will-change: opacity; }
 }

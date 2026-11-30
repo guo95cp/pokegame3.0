@@ -1137,8 +1137,17 @@
     cookUI.food = el("div", "wok-food", sc);
 
     // 파티클 캔버스
-    cookUI.fx = el("canvas", "", sc, { id: "cookFx", width: W, height: H });
+    // 휴대폰은 절반 해상도(무대가 축소되어 보여 차이가 없고, 매 프레임 지우고 그리는 픽셀이 1/4)
+    const FXK = finePointer ? 1 : 0.5;
+    cookUI.fx = el("canvas", "", sc, {
+      id: "cookFx",
+      width: Math.round(W * FXK),
+      height: Math.round(H * FXK),
+    });
+    cookUI.fx.style.width = px(W);
+    cookUI.fx.style.height = px(H);
     cookUI.ctx = cookUI.fx.getContext("2d");
+    cookUI.ctx.scale(FXK, FXK);
 
     // 결과 접시
     cookUI.plate = el("img", "", sc, {
@@ -1279,7 +1288,7 @@
   }
   function drawMeatChunk(id, st, seed, w, h) {
     const L = MEAT_LOOK[id] || MEAT_DEFAULT;
-    const R = 1.6; // 해상도 배율
+    const R = finePointer ? 1.6 : 1.2; // 해상도 배율(휴대폰은 무대가 축소되어 보이므로 낮춰도 선명함)
     const cv = document.createElement("canvas");
     cv.width = Math.round(w * R);
     cv.height = Math.round(h * R);
@@ -1516,13 +1525,32 @@
     g.stroke(path);
     return cv;
   }
+  /*
+   * 고기 조각 = 화면에 보이는 캔버스 1개.
+   * 생고기 · 잘 익음 · 탐 3단계 그림은 화면 밖 캔버스에 한 번만 그려 두고,
+   * 익는 정도가 바뀔 때만 보이는 캔버스에 겹쳐 그립니다.
+   * (예전: 조각마다 캔버스 3개 + blur 그림자를 한 레이어에 넣고 매 프레임 그림자를 움직여
+   *  휴대폰에서 매 프레임 다시 그리느라 버벅이고, GPU 메모리가 모자라 고기가 사라짐)
+   */
   function setPieceDone(f, p) {
-    const good = smooth(RAW_MAX * 0.35, RAW_MAX + 12, p);
-    const burnt = smooth(BURNT_MIN - 6, 100, p);
-    const q = (c) => f.querySelector(c);
-    if (!q(".mc-good")) return;
-    q(".mc-good").style.opacity = good;
-    q(".mc-burnt").style.opacity = burnt;
+    const good = Math.round(smooth(RAW_MAX * 0.35, RAW_MAX + 12, p) * 40) / 40;
+    const burnt = Math.round(smooth(BURNT_MIN - 6, 100, p) * 40) / 40;
+    if (f.good === good && f.burnt === burnt) return;
+    f.good = good;
+    f.burnt = burnt;
+    const g = f.cv.getContext("2d");
+    g.globalAlpha = 1;
+    g.clearRect(0, 0, f.cv.width, f.cv.height);
+    g.drawImage(f.states.raw, 0, 0);
+    if (good > 0) {
+      g.globalAlpha = good;
+      g.drawImage(f.states.good, 0, 0);
+    }
+    if (burnt > 0) {
+      g.globalAlpha = burnt;
+      g.drawImage(f.states.burnt, 0, 0);
+    }
+    g.globalAlpha = 1;
   }
 
   function makePieces(ing) {
@@ -1530,31 +1558,32 @@
     const pieces = [];
     const n = K.pieces;
     const size = K.pieceSize;
+    const ph = size * 0.78;
     const baseSeed = (Math.random() * 1e9) | 0;
+    // 그림자는 모두 고기 아래 한 층에(조각마다 별도 요소, blur 필터 없이 그라데이션)
+    const shadowLayer = el("div", "meat-shadows", cookUI.food);
     for (let i = 0; i < n; i++) {
-      const wrap = el("div", "meat-piece", cookUI.food, {
-        style: { width: px(size), height: px(size * 0.78) },
+      const shadow = el("div", "meat-shadow", shadowLayer, {
+        style: { width: px(size * 0.84), height: px(ph * 0.86) },
       });
-      el("div", "shadow", wrap);
-      // 생고기 → 잘 익음 → 탐 단계 그림(Canvas 생성, 같은 모양으로 교차 페이드)
-      const f = el("div", "meat-chunk", wrap);
-      for (const st of ["raw", "good", "burnt"]) {
-        const cv = drawMeatChunk(
-          ing.id,
-          st,
-          baseSeed + i * 7919,
-          size,
-          size * 0.78,
-        );
-        cv.className = "mc-" + st;
-        f.appendChild(cv);
-      }
+      const states = {};
+      for (const st of ["raw", "good", "burnt"])
+        states[st] = drawMeatChunk(ing.id, st, baseSeed + i * 7919, size, ph);
+      const cv = document.createElement("canvas");
+      cv.className = "meat-piece";
+      cv.width = states.raw.width;
+      cv.height = states.raw.height;
+      cv.style.width = px(size);
+      cv.style.height = px(ph);
+      cookUI.food.appendChild(cv);
+      const f = { cv, states, good: -1, burnt: -1 };
       setPieceDone(f, 0);
       const a = (i / n) * Math.PI * 2;
       pieces.push({
-        el: wrap,
+        el: cv,
         food: f,
-        shadow: wrap.firstChild,
+        shadow,
+        h: ph,
         p: { x: Math.cos(a) * 80, y: Math.sin(a) * 60 },
         v: { x: 0, y: 0 },
         z: 520 + i * 70,
@@ -1845,7 +1874,9 @@
   function renderPiece(pc) {
     const s = 1 + pc.z / 700;
     pc.el.style.transform = `translate(${pc.p.x}px, ${pc.p.y - pc.z}px) translate(-50%, -50%) rotate(${pc.rot}deg) scale(${s})`;
-    pc.shadow.style.transform = `translate(${pc.z * 0.15}px, ${pc.z * 0.95}px) scale(${1 - Math.min(0.5, pc.z / 900)})`;
+    // 그림자: 바닥에 남고, 높이 뜰수록 작고 옅어짐 (transform · opacity 만 바꿔 다시 그리기 없음)
+    const ss = s * (1 - Math.min(0.5, pc.z / 900));
+    pc.shadow.style.transform = `translate(${pc.p.x + pc.z * 0.15}px, ${pc.p.y - pc.z * 0.05 + pc.h * 0.07}px) translate(-50%, -50%) rotate(${pc.rot}deg) scale(${ss})`;
     pc.shadow.style.opacity = String(1 - Math.min(0.7, pc.z / 600));
   }
   function onProgress(ck) {
@@ -1953,15 +1984,25 @@
             : p.dark
               ? "190,190,190"
               : "255,255,255";
-        const grd = g.createRadialGradient(p.x, p.y, 0, p.x, p.y, r);
-        grd.addColorStop(0, `rgba(${col},${a})`);
-        grd.addColorStop(1, `rgba(${col},0)`);
-        g.fillStyle = grd;
-        g.beginPath();
-        g.arc(p.x, p.y, r, 0, Math.PI * 2);
-        g.fill();
+        // 미리 그린 그라데이션 원을 투명도만 바꿔 찍기(매 프레임 그라데이션 생성 X)
+        g.globalAlpha = a;
+        g.drawImage(puffSprite(col), p.x - r, p.y - r, r * 2, r * 2);
+        g.globalAlpha = 1;
       }
     }
+  }
+  const PUFF = {};
+  function puffSprite(col) {
+    if (PUFF[col]) return PUFF[col];
+    const c = document.createElement("canvas");
+    c.width = c.height = 64;
+    const g = c.getContext("2d");
+    const grd = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+    grd.addColorStop(0, `rgba(${col},1)`);
+    grd.addColorStop(1, `rgba(${col},0)`);
+    g.fillStyle = grd;
+    g.fillRect(0, 0, 64, 64);
+    return (PUFF[col] = c);
   }
 
   async function finishCook() {
