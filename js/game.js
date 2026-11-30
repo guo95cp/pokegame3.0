@@ -2931,34 +2931,55 @@
     if (honorList) return honorList;
     const h = C.honor,
       found = [];
-    const exists = (url) =>
+    // 파일이 있는지만 묻기(HEAD) — 예전처럼 사진 전체를 내려받지 않음.
+    // file:// 처럼 fetch 가 안 되는 환경에서는 이미지 로드로 확인
+    const loadProbe = (url) =>
       new Promise((r) => {
         const i = new Image();
         i.onload = () => r(true);
         i.onerror = () => r(false);
-        i.src = encodeURI(url);
+        i.src = url;
       });
+    const exists = async (path) => {
+      const url = encodeURI(path);
+      try {
+        const res = await fetch(url, { method: "HEAD" });
+        if (!res.ok) return false;
+        const type = res.headers.get("content-type") || "";
+        return !type || type.startsWith("image/"); // 없는 파일에 index.html 을 돌려주는 서버 대비
+      } catch (e) {
+        return loadProbe(url);
+      }
+    };
+    // 번호 하나: 확장자들을 동시에 확인, probeExt 순서대로 우선
+    const probeNum = async (n) => {
+      const base = h.dir + String(n).padStart(2, "0") + ".";
+      const hits = await Promise.all(h.probeExt.map((ext) => exists(base + ext)));
+      const i = hits.indexOf(true);
+      return i < 0 ? null : base + h.probeExt[i];
+    };
     if (h.autoProbe) {
+      // 여러 번호를 한 번에 확인(순서대로 기다리지 않음). 연속으로 probeMissStop 개 비면 멈춤
+      const BATCH = 8;
       let miss = 0;
-      for (let n = 1; n <= h.probeMax && miss < h.probeMissStop; n++) {
-        const base = h.dir + String(n).padStart(2, "0") + ".";
-        let hit = null;
-        for (const ext of h.probeExt) {
-          if (await exists(base + ext)) {
-            hit = base + ext;
-            break;
-          }
+      for (let n = 1; n <= h.probeMax && miss < h.probeMissStop; n += BATCH) {
+        const nums = [];
+        for (let k = n; k < n + BATCH && k <= h.probeMax; k++) nums.push(k);
+        const res = await Promise.all(nums.map(probeNum));
+        for (const hit of res) {
+          if (miss >= h.probeMissStop) break;
+          if (hit) {
+            found.push(hit);
+            miss = 0;
+          } else miss++;
         }
-        if (hit) {
-          found.push(hit);
-          miss = 0;
-        } else miss++;
       }
     }
-    for (const f of window.HONOR_POKE_IMAGES || []) {
-      const u = h.dir + f;
-      if (!found.includes(u) && (await exists(u))) found.push(u);
-    }
+    const extra = (window.HONOR_POKE_IMAGES || [])
+      .map((f) => h.dir + f)
+      .filter((u) => !found.includes(u));
+    const ok = await Promise.all(extra.map(exists));
+    extra.forEach((u, i) => ok[i] && found.push(u));
     honorList = found.reverse();
     return honorList;
   }
@@ -2980,9 +3001,11 @@
       const p = el("div", "polaroid", grid, {
         style: { transform: `rotate(${((i * 37) % 7) - 3}deg)` },
       });
+      // 첫 화면(앞 8장)은 바로 받기 시작, 그 아래는 스크롤할 때. 받는 대로 회색 칸에 하나씩 나타남
       const im = el("img", "", p, {
         alt: `명예의 포케 ${list.length - i}`,
-        loading: "lazy",
+        loading: i < 8 ? "eager" : "lazy",
+        decoding: "async",
       });
       im.src = encodeURI(u);
       el("span", "", p, { text: `No.${list.length - i}` });
