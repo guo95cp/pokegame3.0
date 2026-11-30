@@ -126,7 +126,6 @@
    *  무대 크기 맞춤 · 좌표 변환
    * ============================================================ */
   const stage = $("#stage");
-  const world = $("#world");
   const backdrop = $("#backdrop");
   let S = 1,
     OX = 0,
@@ -160,16 +159,36 @@
   };
   for (const k in SCENES) place(SCENES[k].el, SCENES[k].x, SCENES[k].y);
   const cam = { x: 0, y: 0, z: 1 };
+  /*
+   * 카메라는 4096×2720 월드 전체가 아니라 장면(2048×1360)마다 따로 변환을 줍니다.
+   * 큰 월드 하나를 움직이면 휴대폰이 그 전체를 GPU 레이어로 그리다 메모리 부족으로 탭이 튕깁니다.
+   * 화면에 걸치지 않는 장면은 visibility:hidden 으로 아예 그리지 않습니다.
+   */
   function applyCam() {
-    world.style.transform = `translate(${W / 2}px, ${H / 2}px) scale(${cam.z}) translate(${-cam.x - W / 2}px, ${-cam.y - H / 2}px)`;
+    const z = cam.z;
+    // 카메라 시야(월드 좌표)
+    const hw = W / (2 * z),
+      hh = H / (2 * z);
+    const cx = cam.x + W / 2,
+      cy = cam.y + H / 2;
+    for (const k in SCENES) {
+      const s = SCENES[k];
+      const on =
+        s.x < cx + hw - 1 &&
+        s.x + W > cx - hw + 1 &&
+        s.y < cy + hh - 1 &&
+        s.y + H > cy - hh + 1;
+      s.el.style.visibility = on ? "" : "hidden";
+      if (!on) continue;
+      const tx = W / 2 + z * (s.x - cam.x - W / 2) - s.x;
+      const ty = H / 2 + z * (s.y - cam.y - H / 2) - s.y;
+      s.el.style.transform =
+        z === 1
+          ? `translate(${tx}px, ${ty}px)`
+          : `translate(${tx}px, ${ty}px) scale(${z})`;
+    }
   }
   applyCam();
-  // 화면 밖 장면은 그리지 않음 — 모바일 GPU 메모리 절약(4096×2720 월드 전체를 그리면 탭이 튕김)
-  function showScenes(only) {
-    for (const k in SCENES)
-      SCENES[k].el.style.visibility = !only || k === only ? "" : "hidden";
-  }
-  showScenes("build");
   function setBackdrop(name) {
     const p = SCENES[name].bg();
     backdrop.style.backgroundImage = hasImg(p)
@@ -182,22 +201,20 @@
     state.busy = true;
     setBackdrop(name);
     SFX.whoosh();
-    // 이동하는 동안만 장면을 모두 보이고 레이어를 고정(will-change)
-    showScenes(null);
-    world.style.willChange = "transform";
     return new Promise((res) => {
       const d = dur(1.15);
       const tl = gsap.timeline({
         onUpdate: applyCam,
         onComplete: () => {
-          showScenes(name);
-          world.style.willChange = "auto";
+          cam.z = 1;
+          applyCam();
           state.busy = false;
           res();
         },
       });
       tl.to(cam, { x: s.x, y: s.y, duration: d, ease: "power3.inOut" }, 0);
-      if (!RM)
+      // 줌아웃은 화면에 더 많은 장면을 한꺼번에 그리게 하므로 휴대폰(터치)에서는 생략
+      if (!RM && finePointer)
         tl.to(
           cam,
           {
